@@ -10,7 +10,7 @@ Telegram, so `app/auth.py` is unchanged and the frontend still sends
 `Authorization: tma <initData>`.
 
 Captured per meal: hunger before (0–4), photo(s), satiety after (0–4),
-who you ate with, and an optional note.
+and an optional note.
 `/api/report` aggregates a period and sends a PDF to the chat via the bot.
 
 ## Stack

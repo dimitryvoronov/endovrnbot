@@ -110,7 +110,6 @@ async function submitEntry() {
     meal_type: entry.meal_type,
     hunger_before: entry.hunger_before,
     satiety_after: entry.satiety_after,
-    company: entry.company || null,
     note: entry.note || "",
   };
   const fd = new FormData();

@@ -106,18 +106,17 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
     # 3. Все записи
     story.append(Paragraph("3. Все записи дневника", h2))
     if rows:
-        data = [["Дата/время", "Приём", "Голод", "Насыщ.", "С кем", "Заметка"]]
+        data = [["Дата/время", "Приём", "Голод", "Насыщ.", "Заметка"]]
         for r in reversed(rows):  # chronological in the table
             data.append([
                 r["ts"][5:16].replace("T", " "),
                 r["meal_type"] or "—",
                 "—" if r["hunger_before"] is None else r["hunger_before"],
                 "—" if r["satiety_after"] is None else r["satiety_after"],
-                r["company"] or "—",
                 r["note"] or "—",
             ])
         t = Table(data, repeatRows=1,
-                  colWidths=[23 * mm, 21 * mm, 12 * mm, 14 * mm, 23 * mm, 77 * mm])
+                  colWidths=[24 * mm, 22 * mm, 14 * mm, 15 * mm, 95 * mm])
         t.setStyle(TableStyle([
             ("FONTNAME", (0, 0), (-1, -1), FONT),
             ("FONTSIZE", (0, 0), (-1, -1), 7.5),
