@@ -3,7 +3,7 @@
 const tg = window.WebApp || null;
 const inMessenger = !!(tg && tg.initData);
 
-const entry = { distractions: [] };
+const entry = {};
 const photoFiles = [];
 const fallbackBtn = document.getElementById("submit-fallback");
 
@@ -49,20 +49,6 @@ document.querySelectorAll(".seg, .scale").forEach((group) => {
       entry[field] = isScale ? Number(btn.textContent) : btn.textContent;
       haptic("selectionChanged");
       refreshSubmit();
-    });
-  });
-});
-
-/* ---- multi-select chips ---- */
-document.querySelectorAll(".chips").forEach((group) => {
-  const field = group.dataset.field;
-  group.querySelectorAll("button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      btn.classList.toggle("on");
-      const set = new Set(entry[field] || []);
-      set.has(btn.textContent) ? set.delete(btn.textContent) : set.add(btn.textContent);
-      entry[field] = [...set];
-      haptic("selectionChanged");
     });
   });
 });
@@ -124,9 +110,6 @@ async function submitEntry() {
     meal_type: entry.meal_type,
     hunger_before: entry.hunger_before,
     satiety_after: entry.satiety_after,
-    company: entry.company || null,
-    distractions: entry.distractions || [],
-    emotion: entry.emotion || null,
     note: entry.note || "",
   };
   const fd = new FormData();
@@ -148,7 +131,6 @@ async function submitEntry() {
 
 function resetForm() {
   for (const k of Object.keys(entry)) delete entry[k];
-  entry.distractions = [];
   photoFiles.length = 0;
   previews.innerHTML = "";
   document.getElementById("note").value = "";

@@ -15,9 +15,8 @@ IS_DEV = APP_ENV == "dev"
 # Public https URL where the Mini App frontend is served (tunnel in dev).
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")
 
-# MAX Bot API base and the bot's public name wired to the mini app (open_app button).
+# MAX Bot API base.
 MAX_API_BASE = os.getenv("MAX_API_BASE", "https://botapi.max.ru")
-MAX_WEBAPP_NAME = os.getenv("MAX_WEBAPP_NAME", "")
 
 DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "data" / "diary.db")))
 MEDIA_DIR = Path(os.getenv("MEDIA_DIR", str(BASE_DIR / "data" / "media")))

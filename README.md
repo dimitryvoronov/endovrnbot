@@ -10,7 +10,7 @@ Telegram, so `app/auth.py` is unchanged and the frontend still sends
 `Authorization: tma <initData>`.
 
 Captured per meal: hunger before (0–4), photo(s), satiety after (0–4),
-who you ate with, distractions, emotion, optional note.
+and an optional note.
 `/api/report` aggregates a period and sends a PDF to the chat via the bot.
 
 ## Stack
@@ -28,14 +28,13 @@ who you ate with, distractions, emotion, optional note.
 ```
 app/
   main.py            Starlette API + static frontend + PDF delivery + /max/webhook
-  bot.py             MaxBot: dispatcher + onboarding FSM + menu + /reset + admin
+  bot.py             MaxBot: dispatcher + menu + /reset + admin
   max_client.py      async MAX Bot API client (updates, messages, callbacks, upload)
-  profile.py         activity levels + Mifflin-St Jeor kcal estimate
   auth.py            initData (HMAC) validation — shared with Telegram build
   db.py schema.sql   sqlite layer
   report/
     aggregate.py     rows -> metrics (overeat / accumulated-hunger episodes, triggers)
-    pdf.py           dietitian PDF (profile / aggregates / alerts / entries / photos)
+    pdf.py           dietitian PDF (aggregates / alerts / entries / notes / photos)
 web/                 index.html + app.js + style.css
 scripts/
   fetch_fonts.py     DejaVu Sans -> assets/fonts/ (needed for Cyrillic in the PDF)
@@ -52,9 +51,8 @@ cp .env.example .env                     # then fill BOT_TOKEN (from MAX MasterB
 ```
 
 Create the bot and get its `access_token` from **[@MasterBot](https://max.ru/MasterBot)**
-in MAX. Register the Mini App URL and get the bot's public name in the MAX developer
-console ([dev.max.ru](https://dev.max.ru)) — put that name in `MAX_WEBAPP_NAME` for
-the in-chat "Открыть дневник" button.
+in MAX. Register the Mini App URL in the MAX developer console
+([dev.max.ru](https://dev.max.ru)) and configure MAX's native launch button there.
 
 ## Run (dev)
 
@@ -95,7 +93,7 @@ The bot runs **inside this process** (Starlette lifespan). Update transport is
   from the token).
 
 Either way: do **not** also run `python -m app.bot` against the same token, and use
-one uvicorn worker only (onboarding state is in-process memory).
+one uvicorn worker only (to avoid duplicate polling and update handling).
 
 ### Amvera
 
@@ -106,25 +104,19 @@ one uvicorn worker only (onboarding state is in-process memory).
 - No `--reload`.
 - Env vars go in the Amvera panel (Переменные окружения), not a committed `.env`:
   `BOT_TOKEN` (MAX access_token), `APP_ENV=prod`,
-  `WEBAPP_URL=https://<app>.amvera.io`, `MAX_WEBAPP_NAME=<bot public name>`,
-  `ADMIN_IDS=<max ids>`, and `DB_PATH=/data/diary.db`, `MEDIA_DIR=/data/media`
+  `WEBAPP_URL=https://<app>.amvera.io`, `ADMIN_IDS=<max ids>`, and
+  `DB_PATH=/data/diary.db`, `MEDIA_DIR=/data/media`
   (mount a volume at `/data`, or data is wiped on redeploy).
-- `singleton: true` — keep it one instance (in-process onboarding state).
+- `singleton: true` — keep it one instance (the bot runs in the web process).
 - Fonts for the PDF are committed under `assets/fonts/`, so no build hook needed.
 
 ## Onboarding & menu
 
-- `/start` (or the MAX **Start** button → `bot_started`) — if the profile is
-  incomplete, runs a text conversation: name → sex (М/Ж) → age → height → weight →
-  activity (1–5) → allergies → dislikes, saved to `users`. `/profile` re-runs it,
-  `/cancel` aborts. Fills the report's "Профиль пациента" block (incl. Mifflin-St
-  Jeor calorie estimate).
-- `/menu` sends an inline keyboard: 「📝 Открыть дневник · 👤 Мой профиль · ❓ Помощь
-  · 🗑 Сбросить профиль」. The `open_app` button appears only when `MAX_WEBAPP_NAME`
-  is a **registered Mini App Direct Link** (dev.max.ru) — not the bot username; a
-  wrong value 404s and the message is then resent without the keyboard.
-  `👤 Мой профиль` shows the stored profile; `/reset` (or the button) wipes profile
-  + entries + photos after an inline confirm.
+- `/start` (or the MAX **Start** button → `bot_started`) welcomes the user and shows
+  the diary menu. No personal profile questionnaire is required.
+- Configure the Mini App URL and its launch button in the MAX partner platform.
+  `/menu` sends the bot controls: 「❓ Помощь · 🗑 Сбросить профиль」. `/reset`
+  (or the button) wipes stored entries and photos after an inline confirm.
 
 ## Admin commands
 

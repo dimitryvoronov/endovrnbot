@@ -1,6 +1,4 @@
-"""ReportLab PDF for the dietitian. Mirrors the structure of the reference bot's report:
-profile / aggregates / alerts / raw entries / photos / disclaimer.
-"""
+"""ReportLab PDF for the dietitian: aggregates, alerts, entries, photos, and disclaimer."""
 import io
 import json
 from pathlib import Path
@@ -15,7 +13,6 @@ from reportlab.platypus import (Image, Paragraph, SimpleDocTemplate, Spacer,
                                 Table, TableStyle)
 
 from ..config import FONT_DIR, MEDIA_DIR
-from ..profile import estimate_kcal
 
 FONT = "Body"
 FONT_B = "Body-Bold"
@@ -81,30 +78,8 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
         Spacer(1, 8),
     ]
 
-    # 1. Профиль
-    bmi = None
-    if user["height_cm"] and user["weight_kg"]:
-        bmi = round(user["weight_kg"] / (user["height_cm"] / 100) ** 2, 1)
-    kcal = estimate_kcal(user["sex"], user["age"], user["height_cm"],
-                         user["weight_kg"], user["activity"])
-    story += [
-        Paragraph("1. Профиль пациента", h2),
-        _kv_table([
-            ("Псевдоним", user["pseudonym"] or "—"),
-            ("Пол", user["sex"] or "—"),
-            ("Возраст", user["age"] or "—"),
-            ("Рост / вес / ИМТ",
-             f"{user['height_cm'] or '—'} см · {user['weight_kg'] or '—'} кг · ИМТ {bmi or '—'}"),
-            ("Активность", user["activity"] or "—"),
-            ("Расчётный калораж", f"{kcal} ккал/сутки" if kcal else "—"),
-            ("Аллергии", user["allergies"] or "—"),
-            ("Не любит", user["dislikes"] or "—"),
-        ], body),
-        Spacer(1, 4),
-    ]
-
-    # 2. Агрегаты
-    story.append(Paragraph("2. Агрегаты по дневнику", h2))
+    # 1. Агрегаты
+    story.append(Paragraph("1. Агрегаты по дневнику", h2))
     if agg.get("count"):
         story.append(_kv_table([
             ("Записей всего", agg["count"]),
@@ -122,29 +97,26 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
         story.append(Paragraph("Записей за период нет.", body))
     story.append(Spacer(1, 4))
 
-    # 3. Алерты
-    story.append(Paragraph("3. Алерты периода", h2))
+    # 2. Алерты
+    story.append(Paragraph("2. Алерты периода", h2))
     for a in alerts_list:
         story.append(Paragraph(f"• {a}", body))
     story.append(Spacer(1, 4))
 
-    # 4. Все записи
-    story.append(Paragraph("4. Все записи дневника", h2))
+    # 3. Все записи
+    story.append(Paragraph("3. Все записи дневника", h2))
     if rows:
-        data = [["Дата/время", "Приём", "Голод", "Насыщ.", "С кем", "С чем", "Эмоция"]]
+        data = [["Дата/время", "Приём", "Голод", "Насыщ.", "Заметка"]]
         for r in reversed(rows):  # chronological in the table
-            dz = ", ".join(json.loads(r["distractions"] or "[]")) or "—"
             data.append([
                 r["ts"][5:16].replace("T", " "),
                 r["meal_type"] or "—",
                 "—" if r["hunger_before"] is None else r["hunger_before"],
                 "—" if r["satiety_after"] is None else r["satiety_after"],
-                r["company"] or "—",
-                dz,
-                r["emotion"] or "—",
+                r["note"] or "—",
             ])
         t = Table(data, repeatRows=1,
-                  colWidths=[24 * mm, 22 * mm, 13 * mm, 14 * mm, 24 * mm, 34 * mm, 22 * mm])
+                  colWidths=[24 * mm, 22 * mm, 14 * mm, 15 * mm, 95 * mm])
         t.setStyle(TableStyle([
             ("FONTNAME", (0, 0), (-1, -1), FONT),
             ("FONTSIZE", (0, 0), (-1, -1), 7.5),
@@ -166,7 +138,7 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
             if fp.exists():
                 photos.append((r["ts"][5:16].replace("T", " "), fp))
     if photos:
-        story += [Spacer(1, 6), Paragraph("5. Фото приёмов пищи", h2)]
+        story += [Spacer(1, 6), Paragraph("4. Фото приёмов пищи", h2)]
         grid, caps = [], []
         row_imgs, row_caps = [], []
         for ts, fp in photos:
