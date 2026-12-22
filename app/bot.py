@@ -1,6 +1,5 @@
-"""MAX bot: /start onboarding conversation that fills the patient profile,
-menu, /reset, and admin commands. Hand-rolled dispatcher over the MAX Bot API
-(no framework). Onboarding state is in-process memory, keyed by user id.
+"""MAX bot: welcome message, menu, /reset, and admin commands.
+Hand-rolled dispatcher over the MAX Bot API (no framework).
 
 `MaxBot` is driven by the web process (app/main.py) via webhook or a polling task.
 `python -m app.bot` runs standalone long-polling for local dev.
@@ -12,38 +11,25 @@ import logging
 
 from .config import ADMIN_IDS, BOT_TOKEN, MAX_WEBAPP_NAME
 from .db import (delete_user, list_entries, list_users_summary, recent_entries,
-                 resolve_user, update_profile, upsert_user)
+                 resolve_user, upsert_user)
 from .max_client import (MaxClient, MaxError, callback_btn, inline_keyboard,
                          open_app_btn)
-from .profile import ACTIVITY_CHOICES, bmi, estimate_kcal
 from .report.aggregate import aggregate, alerts, window
 from .report.pdf import build_report
 
 log = logging.getLogger("maxbot")
 
-STEPS = ["pseudonym", "sex", "age", "height", "weight", "activity", "allergies", "dislikes"]
-_NO = {"нет", "-", "no", "не", "нету"}
-_SEX = {"м": "Мужской", "муж": "Мужской", "мужской": "Мужской",
-        "ж": "Женский", "жен": "Женский", "женский": "Женский"}
-
 HELP_TEXT = (
     "Что я умею:\n"
-    "• 📝 Дневник — записывать приёмы пищи: голод до, фото, насыщение после, "
-    "с кем и с чем ели, эмоции\n"
-    "• 📊 Отчёт диетологу — PDF за 7/14/30 дней (внутри дневника, вкладка «История»)\n"
-    "• 👤 Профиль — влияет на расчёты в отчёте (ИМТ, калораж)\n\n"
-    "Команды: /profile · /reset · /menu · /help"
+    "• 📝 Дневник — записывать приёмы пищи: голод до, фото, насыщение после и с кем ели\n"
+    "• 📊 Отчёт диетологу — PDF за 3/7/14/30 дней (внутри дневника, вкладка «История»)\n\n"
+    "Команды: /reset · /menu · /help"
 )
-
-
-def _activity_list() -> str:
-    return "\n".join(f"{i}. {name}" for i, name in enumerate(ACTIVITY_CHOICES, 1))
 
 
 class MaxBot:
     def __init__(self, client: MaxClient | None = None):
         self.client = client or MaxClient()
-        self._fsm: dict[int, dict] = {}          # user_id -> {"step": str, "data": {}}
         self._chat_of: dict[int, int] = {}       # user_id -> dialog chat_id
         self._poll_task: asyncio.Task | None = None
         self._marker = None
@@ -60,8 +46,7 @@ class MaxBot:
         rows = []
         if MAX_WEBAPP_NAME:
             rows.append([open_app_btn("📝 Открыть дневник", MAX_WEBAPP_NAME)])
-        rows.append([callback_btn("👤 Мой профиль", "menu:profile"),
-                     callback_btn("❓ Помощь", "menu:help")])
+        rows.append([callback_btn("❓ Помощь", "menu:help")])
         rows.append([callback_btn("🗑 Сбросить профиль", "menu:reset")])
         return inline_keyboard(rows)
 
@@ -108,42 +93,23 @@ class MaxBot:
 
     # ------------------------------------------------------------------ handlers
     async def _on_start(self, uid: int) -> None:
-        self._fsm.pop(uid, None)
-        u = upsert_user(uid, "")
-        if _profile_complete(u):
-            await self._send(uid, f"С возвращением, {u['pseudonym'] or 'друг'}. "
-                                  "Дневник и отчёт — по кнопкам ниже. Профиль — /profile.",
-                             self._menu_kb())
-            return
-        self._fsm[uid] = {"step": "pseudonym", "data": {}}
+        upsert_user(uid, "")
         await self._send(uid,
                          "Здравствуйте! Я помогаю вести дневник питания и собирать отчёт "
-                         "для диетолога.\n\nСначала пара вопросов о вас — это нужно для "
-                         "расчётов в отчёте. Прервать — /cancel.\n\n"
-                         "Как вас называть? Имя или псевдоним.")
+                         "для диетолога.", self._menu_kb())
 
     async def _on_text(self, uid: int, text: str) -> None:
         if text.startswith("/"):
             return await self._on_command(uid, text)
-        st = self._fsm.get(uid)
-        if st:
-            return await self._on_answer(uid, st, text)
-        # not in a flow, not a command
         await self._send(uid, "Не понял. /menu — меню, /help — что я умею.")
 
     async def _on_command(self, uid: int, text: str) -> None:
         cmd, _, arg = text[1:].partition(" ")
         cmd, arg = cmd.lower(), arg.strip()
-        if cmd in ("start", "profile"):
-            if cmd == "profile":
-                self._fsm[uid] = {"step": "pseudonym", "data": {}}
-                upsert_user(uid, "")
-                await self._send(uid, "Как вас называть? Имя или псевдоним.")
-            else:
-                await self._on_start(uid)
+        if cmd == "start":
+            await self._on_start(uid)
         elif cmd == "cancel":
-            self._fsm.pop(uid, None)
-            await self._send(uid, "Отменено. Начать заново — /profile.", self._menu_kb())
+            await self._send(uid, "Отменено.", self._menu_kb())
         elif cmd == "menu":
             await self._send(uid, "Меню:", self._menu_kb())
         elif cmd == "help":
@@ -161,106 +127,18 @@ class MaxBot:
         else:
             await self._send(uid, "Неизвестная команда. /help")
 
-    async def _on_answer(self, uid: int, st: dict, text: str) -> None:
-        step, data = st["step"], st["data"]
-
-        if step == "pseudonym":
-            data["pseudonym"] = text[:64]
-            st["step"] = "sex"
-            return await self._send(uid, "Ваш пол? Напишите: М или Ж")
-        if step == "sex":
-            v = _SEX.get(text.lower())
-            if not v:
-                return await self._send(uid, "Напишите М или Ж.")
-            data["sex"] = v
-            st["step"] = "age"
-            return await self._send(uid, "Сколько вам лет? (число от 14 до 100)")
-        if step == "age":
-            if not (text.isdigit() and 14 <= int(text) <= 100):
-                return await self._send(uid, "Нужно число от 14 до 100.")
-            data["age"] = int(text)
-            st["step"] = "height"
-            return await self._send(uid, "Ваш рост в см (число):")
-        if step == "height":
-            h = _num(text)
-            if h is None or not (100 <= h <= 250):
-                return await self._send(uid, "Нужно число в см, например 175.")
-            data["height_cm"] = h
-            st["step"] = "weight"
-            return await self._send(uid, "Ваш вес в кг (число, можно с дробью):")
-        if step == "weight":
-            w = _num(text)
-            if w is None or not (30 <= w <= 400):
-                return await self._send(uid, "Нужно число в кг, например 82.5.")
-            data["weight_kg"] = w
-            st["step"] = "activity"
-            return await self._send(uid, "Уровень активности — напишите номер:\n" + _activity_list())
-        if step == "activity":
-            if not (text.isdigit() and 1 <= int(text) <= len(ACTIVITY_CHOICES)):
-                return await self._send(uid, "Напишите номер от 1 до "
-                                        f"{len(ACTIVITY_CHOICES)}.")
-            data["activity"] = ACTIVITY_CHOICES[int(text) - 1]
-            st["step"] = "allergies"
-            return await self._send(uid, "Пищевые аллергии? Перечислите через запятую "
-                                    "или напишите «нет».")
-        if step == "allergies":
-            data["allergies"] = "" if text.lower() in _NO else text[:255]
-            st["step"] = "dislikes"
-            return await self._send(uid, "Продукты, которые вы не любите? Через запятую или «нет».")
-        if step == "dislikes":
-            data["dislikes"] = "" if text.lower() in _NO else text[:255]
-            self._fsm.pop(uid, None)
-            update_profile(uid, data)
-            kcal = estimate_kcal(data["sex"], data["age"], data["height_cm"],
-                                 data["weight_kg"], data["activity"])
-            await self._send(
-                uid,
-                "Профиль сохранён:\n"
-                f"• {data['pseudonym']}, {data['sex'].lower()}, {data['age']} лет\n"
-                f"• рост {data['height_cm']} см, вес {data['weight_kg']} кг, "
-                f"ИМТ {bmi(data['height_cm'], data['weight_kg'])}\n"
-                f"• активность: {data['activity']}\n"
-                f"• расчётный калораж: {kcal} ккал/сутки\n\n"
-                "Это ориентир для отчёта, не назначение диетолога. Теперь можно вести дневник.",
-                self._menu_kb(),
-            )
-
     async def _on_callback(self, uid: int, callback_id: str, payload: str) -> None:
         with contextlib.suppress(Exception):
             await self.client.answer_callback(callback_id)
-        if payload == "menu:profile":
-            await self._show_profile(uid)
-        elif payload == "menu:help":
+        if payload == "menu:help":
             await self._send(uid, HELP_TEXT, self._menu_kb())
         elif payload == "menu:reset":
             await self._reset_prompt(uid)
         elif payload == "reset:yes":
             delete_user(uid)
-            self._fsm.pop(uid, None)
             await self._send(uid, "Профиль и записи удалены. /start — заполнить заново.")
         elif payload == "reset:no":
             await self._send(uid, "Отменено.")
-
-    # ------------------------------------------------------------------ profile view
-    async def _show_profile(self, uid: int) -> None:
-        u = upsert_user(uid, "")
-        if not _profile_complete(u):
-            return await self._send(uid, "Профиль ещё не заполнен. Заполнить — /profile.",
-                                    self._menu_kb())
-        kcal = estimate_kcal(u["sex"], u["age"], u["height_cm"], u["weight_kg"], u["activity"])
-        await self._send(
-            uid,
-            "Ваш профиль:\n"
-            f"• {u['pseudonym']}, {str(u['sex']).lower()}, {u['age']} лет\n"
-            f"• рост {u['height_cm']} см, вес {u['weight_kg']} кг, "
-            f"ИМТ {bmi(u['height_cm'], u['weight_kg'])}\n"
-            f"• активность: {u['activity']}\n"
-            f"• аллергии: {u['allergies'] or '—'}\n"
-            f"• не любит: {u['dislikes'] or '—'}\n"
-            f"• расчётный калораж: {kcal} ккал/сутки\n\n"
-            "Изменить — /profile · удалить — /reset",
-            self._menu_kb(),
-        )
 
     async def _reset_prompt(self, uid: int) -> None:
         kb = inline_keyboard([[callback_btn("🗑 Удалить всё", "reset:yes"),
@@ -348,23 +226,11 @@ class MaxBot:
                 await asyncio.sleep(3)
 
 
-def _num(s: str):
-    try:
-        return float(s.replace(",", "."))
-    except ValueError:
-        return None
-
-
 def _loads(s):
     try:
         return json.loads(s or "[]")
     except Exception:
         return []
-
-
-def _profile_complete(u) -> bool:
-    return bool(u and u["sex"] and u["age"] and u["height_cm"] and u["weight_kg"] and u["activity"])
-
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
