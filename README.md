@@ -51,9 +51,8 @@ cp .env.example .env                     # then fill BOT_TOKEN (from MAX MasterB
 ```
 
 Create the bot and get its `access_token` from **[@MasterBot](https://max.ru/MasterBot)**
-in MAX. Register the Mini App URL and get the bot's public name in the MAX developer
-console ([dev.max.ru](https://dev.max.ru)) — put that name in `MAX_WEBAPP_NAME` for
-the in-chat "Открыть дневник" button.
+in MAX. Register the Mini App URL in the MAX developer console
+([dev.max.ru](https://dev.max.ru)) and configure MAX's native launch button there.
 
 ## Run (dev)
 
@@ -105,8 +104,8 @@ one uvicorn worker only (to avoid duplicate polling and update handling).
 - No `--reload`.
 - Env vars go in the Amvera panel (Переменные окружения), not a committed `.env`:
   `BOT_TOKEN` (MAX access_token), `APP_ENV=prod`,
-  `WEBAPP_URL=https://<app>.amvera.io`, `MAX_WEBAPP_NAME=<bot public name>`,
-  `ADMIN_IDS=<max ids>`, and `DB_PATH=/data/diary.db`, `MEDIA_DIR=/data/media`
+  `WEBAPP_URL=https://<app>.amvera.io`, `ADMIN_IDS=<max ids>`, and
+  `DB_PATH=/data/diary.db`, `MEDIA_DIR=/data/media`
   (mount a volume at `/data`, or data is wiped on redeploy).
 - `singleton: true` — keep it one instance (the bot runs in the web process).
 - Fonts for the PDF are committed under `assets/fonts/`, so no build hook needed.
@@ -115,10 +114,8 @@ one uvicorn worker only (to avoid duplicate polling and update handling).
 
 - `/start` (or the MAX **Start** button → `bot_started`) welcomes the user and shows
   the diary menu. No personal profile questionnaire is required.
-- `/menu` sends an inline keyboard: 「📝 Открыть дневник · ❓ Помощь · 🗑 Сбросить профиль」.
-  The `open_app` button appears only when `MAX_WEBAPP_NAME`
-  is a **registered Mini App Direct Link** (dev.max.ru) — not the bot username; a
-  wrong value 404s and the message is then resent without the keyboard. `/reset`
+- Configure the Mini App URL and its launch button in the MAX partner platform.
+  `/menu` sends the bot controls: 「❓ Помощь · 🗑 Сбросить профиль」. `/reset`
   (or the button) wipes stored entries and photos after an inline confirm.
 
 ## Admin commands

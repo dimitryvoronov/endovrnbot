@@ -103,5 +103,3 @@ def callback_btn(text: str, payload: str) -> dict:
     return {"type": "callback", "text": text, "payload": payload}
 
 
-def open_app_btn(text: str, web_app_name: str) -> dict:
-    return {"type": "open_app", "text": text, "web_app": web_app_name}

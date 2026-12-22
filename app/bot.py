@@ -9,11 +9,10 @@ import contextlib
 import json
 import logging
 
-from .config import ADMIN_IDS, BOT_TOKEN, MAX_WEBAPP_NAME
+from .config import ADMIN_IDS, BOT_TOKEN
 from .db import (delete_user, list_entries, list_users_summary, recent_entries,
                  resolve_user, upsert_user)
-from .max_client import (MaxClient, MaxError, callback_btn, inline_keyboard,
-                         open_app_btn)
+from .max_client import MaxClient, MaxError, callback_btn, inline_keyboard
 from .report.aggregate import aggregate, alerts, window
 from .report.pdf import build_report
 
@@ -43,10 +42,7 @@ class MaxBot:
 
     # ------------------------------------------------------------------ menus
     def _menu_kb(self):
-        rows = []
-        if MAX_WEBAPP_NAME:
-            rows.append([open_app_btn("📝 Открыть дневник", MAX_WEBAPP_NAME)])
-        rows.append([callback_btn("❓ Помощь", "menu:help")])
+        rows = [[callback_btn("❓ Помощь", "menu:help")]]
         rows.append([callback_btn("🗑 Сбросить профиль", "menu:reset")])
         return inline_keyboard(rows)
 
@@ -59,8 +55,7 @@ class MaxBot:
         except MaxError as e:
             if not atts:
                 raise
-            # a bad attachment (e.g. open_app link not registered) must not eat
-            # the whole message — resend the text alone
+            # A bad keyboard attachment must not eat the whole message.
             log.warning("send with attachments failed (%s); retrying text-only", e)
             await self.client.send_message(text=text, attachments=[], **target)
 
