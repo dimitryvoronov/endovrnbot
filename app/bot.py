@@ -113,6 +113,8 @@ class MaxBot:
             await self._reset_prompt(uid)
         elif cmd == "whoami":
             await self._send(uid, f"Ваш MAX ID: {uid}")
+        elif cmd == "admin":
+            await self._admin_console(uid)
         elif cmd == "users":
             await self._admin_users(uid)
         elif cmd == "userreport":
@@ -134,6 +136,8 @@ class MaxBot:
             await self._send(uid, "Профиль и записи удалены. /start — заполнить заново.")
         elif payload == "reset:no":
             await self._send(uid, "Отменено.")
+        elif payload == "admin:users":
+            await self._admin_users(uid)
 
     async def _reset_prompt(self, uid: int) -> None:
         kb = inline_keyboard([[callback_btn("🗑 Удалить всё", "reset:yes"),
@@ -144,17 +148,25 @@ class MaxBot:
     def _is_admin(self, uid: int) -> bool:
         return uid in ADMIN_IDS
 
+    def _admin_kb(self):
+        return inline_keyboard([[callback_btn("👥 Пользователи", "admin:users")]])
+
+    async def _admin_console(self, uid: int) -> None:
+        if not self._is_admin(uid):
+            return
+        await self._send(uid, "Панель администратора", self._admin_kb())
+
     async def _admin_users(self, uid: int) -> None:
         if not self._is_admin(uid):
             return
         rows = list_users_summary()
         if not rows:
             return await self._send(uid, "Пользователей нет.")
-        out = ["Пользователи:"]
+        out = [f"Пользователи ({len(rows)}):"]
         for r in rows:
             last = (r["last_entry"] or "—")[:16].replace("T", " ")
-            out.append(f"{r['patient_code']} · {r['pseudonym'] or '—'} · "
-                       f"{r['sex'] or '—'}/{r['age'] or '—'} · записей {r['n_entries']} · посл. {last}")
+            out.append(f"{r['patient_code']} · MAX ID {r['tg_user_id']} · "
+                       f"записей {r['n_entries']} · посл. {last}")
         out.append("\n/userreport <код|id> [дней] · /userdiary <код|id> [N]")
         await self._send(uid, "\n".join(out))
 

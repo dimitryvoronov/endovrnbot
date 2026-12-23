@@ -123,7 +123,9 @@ one uvicorn worker only (to avoid duplicate polling and update handling).
 Restricted to MAX ids in `ADMIN_IDS` (env, comma/space separated). Silent for
 everyone else.
 
-- `/users` — registered users: code, pseudonym, sex/age, entry count, last entry
+- `/admin` — owner-only admin console; use 「👥 Пользователи」 to see every
+  registered account, its MAX ID, diary-entry count, and latest entry.
+- `/users` — registered users: code, MAX ID, entry count, last entry
 - `/userreport <P-00001|id> [days]` — build that user's dietitian PDF, sent to you
 - `/userdiary <P-00001|id> [N]` — that user's last N entries as text
 

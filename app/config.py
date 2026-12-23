@@ -33,12 +33,14 @@ PHOTO_QUALITY = int(os.getenv("PHOTO_QUALITY", "80"))
 # hosts Telegram cannot reach inbound) or "webhook".
 BOT_MODE = os.getenv("BOT_MODE", "polling").strip().lower()
 
-# MAX user ids allowed to use the admin commands (comma/space separated env var).
-ADMIN_IDS = {
+# MAX user IDs allowed to use the admin commands (comma/space separated env var).
+# The configured value overrides the default bot-owner account.
+_admin_ids = {
     int(x)
     for x in os.getenv("ADMIN_IDS", "").replace(",", " ").split()
     if x.lstrip("-").isdigit()
 }
+ADMIN_IDS = _admin_ids or {225224038}
 
 # Secret for the MAX webhook (header X-Max-Bot-Api-Secret).
 # Stable across restarts when derived from the token; override with an env var.
