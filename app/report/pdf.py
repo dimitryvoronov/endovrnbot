@@ -1,6 +1,7 @@
 """ReportLab PDF for the dietitian: aggregates, alerts, entries, photos, and disclaimer."""
 import io
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from reportlab.lib import colors
@@ -17,6 +18,17 @@ from ..config import FONT_DIR, MEDIA_DIR
 FONT = "Body"
 FONT_B = "Body-Bold"
 _registered = False
+MSK = timezone(timedelta(hours=3), name="MSK")
+
+
+def _entry_time_msk(value: str) -> str:
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(MSK).strftime("%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return value[:16].replace("T", " ") if isinstance(value, str) else "—"
 
 _MAC = Path("/System/Library/Fonts/Supplemental")
 _FONT_CANDIDATES = [
@@ -70,11 +82,13 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
     small = _style("small", 7.5, 10, grey=True)
 
     code = user["patient_code"] or "—"
+    now_msk = now.astimezone(MSK)
+    start_msk = start.astimezone(MSK)
     story = [
         Paragraph(f"Отчёт пациента {code}", h1),
-        Paragraph(f"Период: с {start.strftime('%Y-%m-%d')} по {now.strftime('%Y-%m-%d')} "
-                  f"(за {period_days} дн.)", body),
-        Paragraph(f"Сгенерирован: {now.strftime('%Y-%m-%d %H:%M UTC')}", body),
+        Paragraph(f"Период: с {start_msk:%Y-%m-%d %H:%M} по {now_msk:%Y-%m-%d %H:%M} "
+                  f"(за {period_days} дн., MSK UTC+3)", body),
+        Paragraph(f"Сгенерирован: {now_msk:%Y-%m-%d %H:%M} MSK (UTC+3)", body),
         Spacer(1, 8),
     ]
 
@@ -109,7 +123,7 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
         data = [["Дата/время", "Приём", "Голод", "Насыщ.", "Заметка"]]
         for r in reversed(rows):  # chronological in the table
             data.append([
-                r["ts"][5:16].replace("T", " "),
+                _entry_time_msk(r["ts"]),
                 r["meal_type"] or "—",
                 "—" if r["hunger_before"] is None else r["hunger_before"],
                 "—" if r["satiety_after"] is None else r["satiety_after"],
@@ -136,7 +150,7 @@ def build_report(user, rows, agg, alerts_list, period_days, now, start) -> bytes
         for name in json.loads(r["photo_paths"] or "[]"):
             fp = MEDIA_DIR / name
             if fp.exists():
-                photos.append((r["ts"][5:16].replace("T", " "), fp))
+                photos.append((_entry_time_msk(r["ts"]), fp))
     if photos:
         story += [Spacer(1, 6), Paragraph("4. Фото приёмов пищи", h2)]
         grid, caps = [], []
