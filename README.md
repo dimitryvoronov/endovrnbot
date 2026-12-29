@@ -126,6 +126,13 @@ everyone else.
 - `/admin` — owner-only admin console; use 「👥 Пользователи」 to see every
   registered account, its MAX ID, diary-entry count, and latest entry.
 - `/users` — registered users: code, MAX ID, entry count, last entry
+- `/admin` → 「⚠️ Ошибки пользователей」 — enter a patient code or MAX ID and
+  choose 6, 12, or 24 hours. The latest 50 events appear in Moscow time.
+  Diagnostics contain categories rather than diary content; events older than
+  30 days are removed when another event is recorded, and reset deletes the
+  user's events. Network failures can only be reported after reconnection while
+  the same Mini App session remains available. Unauthenticated requests cannot
+  be attributed to a user. Events are available only after this feature is deployed.
 - `/userreport <P-00001|id> [days]` — build that user's dietitian PDF, sent to you
 - `/userdiary <P-00001|id> [N]` — that user's last N entries as text
 

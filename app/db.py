@@ -52,6 +52,7 @@ def delete_user(tg_user_id: int) -> None:
             "SELECT photo_paths FROM entries WHERE tg_user_id=?", (tg_user_id,)
         ).fetchall()
         db.execute("DELETE FROM entries WHERE tg_user_id=?", (tg_user_id,))
+        db.execute("DELETE FROM error_events WHERE tg_user_id=?", (tg_user_id,))
         db.execute("DELETE FROM users WHERE tg_user_id=?", (tg_user_id,))
     for r in rows:
         for name in json.loads(r["photo_paths"] or "[]"):
@@ -114,6 +115,23 @@ def recent_entries(tg_user_id: int, limit: int = 10) -> list[sqlite3.Row]:
         return db.execute(
             "SELECT * FROM entries WHERE tg_user_id=? ORDER BY ts DESC LIMIT ?",
             (tg_user_id, limit),
+        ).fetchall()
+
+
+def record_error(tg_user_id: int, category: str) -> None:
+    with connect() as db:
+        db.execute("DELETE FROM error_events WHERE created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days')")
+        db.execute("INSERT INTO error_events (tg_user_id, category) VALUES (?, ?)",
+                   (tg_user_id, category))
+
+
+def list_errors(tg_user_id: int, hours: int, limit: int = 50) -> list[sqlite3.Row]:
+    with connect() as db:
+        return db.execute(
+            "SELECT category, created_at FROM error_events WHERE tg_user_id=? "
+            "AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (tg_user_id, f'-{hours} hours', limit),
         ).fetchall()
 
 

@@ -8,15 +8,25 @@ import asyncio
 import contextlib
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 
 from .config import ADMIN_IDS, BOT_TOKEN
-from .db import (delete_user, list_entries, list_users_summary, recent_entries,
+from .db import (delete_user, list_entries, list_errors, list_users_summary, recent_entries,
                  resolve_user, upsert_user)
 from .max_client import MaxClient, MaxError, callback_btn, inline_keyboard
 from .report.aggregate import aggregate, alerts, window
 from .report.pdf import build_report
 
 log = logging.getLogger("maxbot")
+ERROR_LABELS = {
+    'photo_rejected': 'Фото пустое или превышает 20 МБ',
+    'entry_failed': 'Ошибка сохранения записи',
+    'report_failed': 'Ошибка создания отчёта',
+    'report_delivery_failed': 'Не удалось отправить отчёт в MAX',
+    'client_entry_network': 'Ошибка соединения при сохранении записи',
+    'client_report_network': 'Ошибка соединения при создании отчёта',
+    'client_history_network': 'Ошибка соединения при загрузке истории',
+}
 
 HELP_TEXT = (
     "Что я умею:\n"
@@ -32,6 +42,7 @@ class MaxBot:
         self._chat_of: dict[int, int] = {}       # user_id -> dialog chat_id
         self._poll_task: asyncio.Task | None = None
         self._marker = None
+        self._error_selection: dict[int, int | None] = {}
 
     async def aclose(self) -> None:
         if self._poll_task:
@@ -96,6 +107,13 @@ class MaxBot:
     async def _on_text(self, uid: int, text: str) -> None:
         if text.startswith("/"):
             return await self._on_command(uid, text)
+        if self._is_admin(uid) and uid in self._error_selection:
+            u = resolve_user(text)
+            if not u:
+                return await self._send(uid, 'Пользователь не найден. Введите код P-00001 или MAX ID.')
+            self._error_selection[uid] = u['tg_user_id']
+            kb = inline_keyboard([[callback_btn(f'{hours} ч', f'errors:{hours}') for hours in (6, 12, 24)]])
+            return await self._send(uid, f"Ошибки {u['patient_code']}: выберите период.", kb)
         await self._send(uid, "Не понял. /menu — меню, /help — что я умею.")
 
     async def _on_command(self, uid: int, text: str) -> None:
@@ -104,6 +122,7 @@ class MaxBot:
         if cmd == "start":
             await self._on_start(uid)
         elif cmd == "cancel":
+            self._error_selection.pop(uid, None)
             await self._send(uid, "Отменено.", self._menu_kb())
         elif cmd == "menu":
             await self._send(uid, "Меню:", self._menu_kb())
@@ -138,6 +157,13 @@ class MaxBot:
             await self._send(uid, "Отменено.")
         elif payload == "admin:users":
             await self._admin_users(uid)
+        elif payload == 'admin:errors' and self._is_admin(uid):
+            self._error_selection[uid] = None
+            await self._send(uid, 'Введите код пользователя (например, P-00001) или MAX ID. Отмена — /cancel.')
+        elif payload in ('errors:6', 'errors:12', 'errors:24') and self._is_admin(uid):
+            target = self._error_selection.get(uid)
+            if target is not None:
+                await self._admin_errors(uid, target, int(payload.split(':')[1]))
 
     async def _reset_prompt(self, uid: int) -> None:
         kb = inline_keyboard([[callback_btn("🗑 Удалить всё", "reset:yes"),
@@ -149,7 +175,23 @@ class MaxBot:
         return uid in ADMIN_IDS
 
     def _admin_kb(self):
-        return inline_keyboard([[callback_btn("👥 Пользователи", "admin:users")]])
+        return inline_keyboard([[callback_btn("👥 Пользователи", "admin:users")],
+                                [callback_btn('⚠️ Ошибки пользователей', 'admin:errors')]])
+
+    async def _admin_errors(self, uid: int, target: int, hours: int) -> None:
+        if not self._is_admin(uid) or hours not in (6, 12, 24):
+            return
+        rows = list_errors(target, hours)
+        lines = [f'Ошибки MAX ID {target} за последние {hours} ч (MSK):']
+        for row in rows:
+            dt = datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
+            stamp = dt.astimezone(timezone(timedelta(hours=3))).strftime('%d.%m %H:%M')
+            lines.append(f"{stamp} · {ERROR_LABELS.get(row['category'], 'Ошибка приложения')}")
+        if not rows:
+            lines.append('Ошибок не найдено.')
+        elif len(rows) == 50:
+            lines.append('Показаны последние 50 событий.')
+        await self._send(uid, '\n'.join(lines))
 
     async def _admin_console(self, uid: int) -> None:
         if not self._is_admin(uid):

@@ -5,6 +5,7 @@ Run:  uvicorn app.main:app --port 8000        (single worker)
 """
 import contextlib
 import json
+import logging
 from datetime import datetime, timezone
 
 from starlette.applications import Starlette
@@ -16,9 +17,9 @@ from .auth import AuthError, user_from_request
 from .bot import MaxBot
 from .config import (BASE_DIR, BOT_MODE, BOT_TOKEN, MAX_WEBHOOK_SECRET,
                      MEDIA_DIR, WEBAPP_URL)
-from .db import (init_db, insert_entry, list_entries, update_profile,
+from .db import (init_db, insert_entry, list_entries, record_error, update_profile,
                  upsert_user)
-from .media import save_upload
+from .media import MAX_UPLOAD_BYTES, save_upload
 from .report.aggregate import aggregate, alerts, window
 from .report.pdf import build_report
 
@@ -27,6 +28,14 @@ init_db()
 
 _UPDATE_TYPES = ["message_created", "message_callback", "bot_started"]
 _bot = {}  # holds the running MaxBot
+log = logging.getLogger(__name__)
+
+
+def _record_error(uid, category):
+    try:
+        record_error(uid, category)
+    except Exception:
+        log.exception('Could not save diagnostic event')
 
 
 @contextlib.asynccontextmanager
@@ -93,12 +102,28 @@ async def entries(request):
         since, *_ = window(days)
         return JSONResponse([dict(r) for r in list_entries(u.id, since)])
 
+    try:
+        return await _save_entry(request, u)
+    except Exception:
+        _record_error(u.id, 'entry_failed')
+        raise
+
+
+async def _save_entry(request, u):
     form = await request.form()
     data = json.loads(form["payload"])
 
+    uploads = []
+    for up in form.getlist('photos')[:3]:
+        raw = await up.read()
+        if not raw or len(raw) > MAX_UPLOAD_BYTES:
+            _record_error(u.id, 'photo_rejected')
+            return JSONResponse({'detail': 'Фото пустое или превышает 20 МБ.'}, status_code=400)
+        uploads.append((raw, getattr(up, 'filename', '') or ''))
+
     saved = []
-    for up in form.getlist("photos")[:3]:
-        name = save_upload(await up.read(), getattr(up, "filename", "") or "")
+    for raw, filename in uploads:
+        name = save_upload(raw, filename)
         if name:
             saved.append(name)
 
@@ -118,6 +143,14 @@ async def entries(request):
 
 async def report(request):
     u = user_from_request(request)
+    try:
+        return await _build_and_send_report(request, u)
+    except Exception:
+        _record_error(u.id, 'report_failed')
+        raise
+
+
+async def _build_and_send_report(request, u):
     days = int((await request.json()).get("period_days", 7))
     urow = upsert_user(u.id, u.first_name)
 
@@ -128,8 +161,20 @@ async def report(request):
 
     fname = f"diary_report_{days}d_{urow['patient_code']}.pdf"
     sent, err = await _send_pdf(u.id, pdf, fname)
+    if not sent:
+        _record_error(u.id, 'report_delivery_failed')
     return JSONResponse({"ok": True, "sent": sent, "error": err,
                          "entries": agg.get("count", 0)})
+
+
+async def client_error(request):
+    u = user_from_request(request)
+    data = await request.json()
+    category = data.get('category') if isinstance(data, dict) else None
+    if category not in {'client_entry_network', 'client_report_network', 'client_history_network'}:
+        return JSONResponse({'detail': 'invalid category'}, status_code=400)
+    _record_error(u.id, category)
+    return JSONResponse({'ok': True})
 
 
 async def _send_pdf(user_id: int, data: bytes, filename: str):
@@ -159,6 +204,7 @@ routes = [
     Route("/api/profile", profile, methods=["POST"]),
     Route("/api/entries", entries, methods=["GET", "POST"]),
     Route("/api/report", report, methods=["POST"]),
+    Route("/api/client-error", client_error, methods=["POST"]),
     Route("/max/webhook", max_webhook, methods=["POST"]),
     Mount("/static", app=StaticFiles(directory=str(WEB_DIR)), name="static"),
     Mount("/media", app=StaticFiles(directory=str(MEDIA_DIR)), name="media"),

@@ -28,6 +28,34 @@ function authHeaders(extra) {
   return h;
 }
 
+const diagnosticKey = 'diary-pending-errors';
+function recordNetworkError(category) {
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(diagnosticKey) || '[]');
+    pending.push(category);
+    sessionStorage.setItem(diagnosticKey, JSON.stringify(pending.slice(-10)));
+    flushNetworkErrors();
+  } catch (_) { /* Diagnostics must not interrupt the diary. */ }
+}
+
+async function flushNetworkErrors() {
+  if (!tg || !tg.initData) return;
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(diagnosticKey) || '[]');
+    while (pending.length) {
+      const res = await fetch('/api/client-error', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ category: pending[0] }),
+      });
+      if (!res.ok) break;
+      pending.shift();
+      sessionStorage.setItem(diagnosticKey, JSON.stringify(pending));
+    }
+  } catch (_) { /* Retry when the app returns online. */ }
+}
+window.addEventListener('online', flushNetworkErrors);
+flushNetworkErrors();
+
 function notify(msg) {
   window.alert(msg);
 }
@@ -123,6 +151,7 @@ async function submitEntry() {
     resetForm();
     notify("Запись сохранена.");
   } catch (e) {
+    if (e instanceof TypeError) recordNetworkError('client_entry_network');
     notify("Ошибка: " + e.message);
   } finally {
     refreshSubmit();
@@ -147,6 +176,7 @@ async function loadEntries() {
   box.innerHTML = "<p class='hint'>Загрузка…</p>";
   try {
     const res = await fetch("/api/entries?days=30", { headers: authHeaders() });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = await res.json();
     if (!rows.length) { box.innerHTML = "<p class='hint'>Пока нет записей.</p>"; return; }
     box.innerHTML = "";
@@ -163,6 +193,7 @@ async function loadEntries() {
       box.appendChild(d);
     }
   } catch (e) {
+    if (e instanceof TypeError) recordNetworkError('client_history_network');
     box.innerHTML = "<p class='hint'>Ошибка загрузки</p>";
   }
 }
@@ -184,6 +215,7 @@ document.querySelectorAll(".report-btns button").forEach((btn) => {
           : "Отчёт собран (" + j.entries + " записей), доставка не удалась: " + (j.error || "—")
       );
     } catch (e) {
+      if (e instanceof TypeError) recordNetworkError('client_report_network');
       notify("Ошибка: " + e.message);
     } finally {
       btn.disabled = false;
