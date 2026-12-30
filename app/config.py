@@ -9,8 +9,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")           # MAX bot access_token
-APP_ENV = os.getenv("APP_ENV", "dev")
+APP_ENV = os.getenv("APP_ENV", "prod")
 IS_DEV = APP_ENV == "dev"
+if APP_ENV not in ("dev", "prod"):
+    raise ValueError("APP_ENV must be dev or prod")
+if not IS_DEV and not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN must be set in production")
 
 # Public https URL where the Mini App frontend is served (tunnel in dev).
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")

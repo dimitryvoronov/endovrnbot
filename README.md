@@ -82,6 +82,15 @@ Run `uvicorn app.main:app --host 0.0.0.0 --port <P>` (**single worker**) behind 
 on any host. Set `APP_ENV=prod` and `WEBAPP_URL` to that origin. Keep the data dir
 on a persistent volume.
 
+Production is the default and requires `BOT_TOKEN`; use `APP_ENV=dev` only for local
+development. Photo downloads now require validated MAX initData and ownership;
+old unauthenticated `/media` links no longer work. Each entry accepts at most three
+Pillow-decodable images of up to 20 MiB each. Limits per authenticated user are 30
+entries, 10 reports, and 30 diagnostic events per hour. Report periods are 1, 3,
+7, or 14 days. In-memory limits reset on restart and apply per process; use one
+worker. Configure Amvera edge/WAF protections for anonymous scans and aggregate
+traffic. Do not block the internal proxy address or trust arbitrary forwarded IPs.
+
 The bot runs **inside this process** (Starlette lifespan). Update transport is
 `BOT_MODE`:
 

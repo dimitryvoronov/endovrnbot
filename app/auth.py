@@ -25,7 +25,10 @@ class TgUser:
 
 
 def verify_init_data(init_data: str) -> dict:
-    pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+    parsed = parse_qsl(init_data, keep_blank_values=True)
+    pairs = dict(parsed)
+    if len(parsed) != len(pairs):
+        raise AuthError("initData: duplicate parameter")
     received = pairs.pop("hash", None)
     if not received:
         raise AuthError("initData: no hash")
@@ -37,7 +40,10 @@ def verify_init_data(init_data: str) -> dict:
         raise AuthError("initData: bad signature")
 
     if INITDATA_TTL:
-        auth_date = int(pairs.get("auth_date", "0"))
+        try:
+            auth_date = int(pairs.get("auth_date", "0"))
+        except ValueError:
+            raise AuthError("initData: invalid auth_date")
         if time.time() - auth_date > INITDATA_TTL:
             raise AuthError("initData: expired")
     return pairs
@@ -53,11 +59,15 @@ def user_from_request(request) -> TgUser:
         raise AuthError("missing Authorization: tma <initData>")
 
     pairs = verify_init_data(raw)
-    u = json.loads(pairs.get("user", "{}"))
-    if not u.get("id"):
-        raise AuthError("initData: no user")
+    try:
+        u = json.loads(pairs.get("user", "{}"))
+        if not isinstance(u, dict) or not u.get("id"):
+            raise ValueError("missing user")
+        uid = int(u["id"])
+    except (ValueError, TypeError):
+        raise AuthError("initData: invalid user")
     return TgUser(
-        id=int(u["id"]),
+        id=uid,
         first_name=u.get("first_name", ""),
         username=u.get("username", ""),
         raw=u,

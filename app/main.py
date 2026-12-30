@@ -6,9 +6,13 @@ Run:  uvicorn app.main:app --port 8000        (single worker)
 import contextlib
 import json
 import logging
+import re
+import time
+from collections import deque
 from datetime import datetime, timezone
 
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
@@ -17,7 +21,7 @@ from .auth import AuthError, user_from_request
 from .bot import MaxBot
 from .config import (BASE_DIR, BOT_MODE, BOT_TOKEN, MAX_WEBHOOK_SECRET,
                      MEDIA_DIR, WEBAPP_URL)
-from .db import (init_db, insert_entry, list_entries, record_error, update_profile,
+from .db import (init_db, insert_entry, list_entries, owns_photo, record_error, update_profile,
                  upsert_user)
 from .media import MAX_UPLOAD_BYTES, save_upload
 from .report.aggregate import aggregate, alerts, window
@@ -29,6 +33,48 @@ init_db()
 _UPDATE_TYPES = ["message_created", "message_callback", "bot_started"]
 _bot = {}  # holds the running MaxBot
 log = logging.getLogger(__name__)
+_limits = {}
+
+
+def _rate_limit(uid, action, count, seconds=3600):
+    now = time.monotonic()
+    for key in list(_limits):
+        if not _limits[key] or now - _limits[key][-1] >= 3600:
+            del _limits[key]
+    key = (uid, action)
+    events = _limits.setdefault(key, deque())
+    while events and now - events[0] >= seconds:
+        events.popleft()
+    if len(events) >= count:
+        raise HTTPException(429, 'Слишком много запросов. Попробуйте позже.',
+                            headers={'Retry-After': str(max(1, int(seconds - (now - events[0]))))})
+    events.append(now)
+
+
+class RequestSizeLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http' or scope['method'] not in ('POST', 'PUT', 'PATCH'):
+            return await self.app(scope, receive, send)
+        limit = 3 * MAX_UPLOAD_BYTES + 1024 * 1024 if scope['path'] == '/api/entries' else 1024 * 1024
+        headers = dict(scope['headers'])
+        try:
+            length = int(headers.get(b'content-length', b'0'))
+        except ValueError:
+            return await JSONResponse({'detail': 'Invalid Content-Length'}, status_code=400)(scope, receive, send)
+        if length < 0 or length > limit:
+            return await JSONResponse({'detail': 'Request too large'}, status_code=413)(scope, receive, send)
+        total = 0
+        async def limited_receive():
+            nonlocal total
+            message = await receive()
+            total += len(message.get('body', b''))
+            if total > limit:
+                raise HTTPException(413, 'Request too large')
+            return message
+        await self.app(scope, limited_receive, send)
 
 
 def _record_error(uid, category):
@@ -95,6 +141,8 @@ async def profile(request):
 
 async def entries(request):
     u = user_from_request(request)
+    if request.method == 'POST':
+        _rate_limit(u.id, 'entry', 30)
     upsert_user(u.id, u.first_name)
 
     if request.method == "GET":
@@ -114,8 +162,11 @@ async def _save_entry(request, u):
     data = json.loads(form["payload"])
 
     uploads = []
-    for up in form.getlist('photos')[:3]:
-        raw = await up.read()
+    photos = form.getlist('photos')
+    if len(photos) > 3:
+        return JSONResponse({'detail': 'Можно загрузить не более 3 фото.'}, status_code=400)
+    for up in photos:
+        raw = await up.read(MAX_UPLOAD_BYTES + 1)
         if not raw or len(raw) > MAX_UPLOAD_BYTES:
             _record_error(u.id, 'photo_rejected')
             return JSONResponse({'detail': 'Фото пустое или превышает 20 МБ.'}, status_code=400)
@@ -124,8 +175,12 @@ async def _save_entry(request, u):
     saved = []
     for raw, filename in uploads:
         name = save_upload(raw, filename)
-        if name:
-            saved.append(name)
+        if not name:
+            for existing in saved:
+                (MEDIA_DIR / existing).unlink(missing_ok=True)
+            _record_error(u.id, 'photo_rejected')
+            return JSONResponse({'detail': 'Не удалось прочитать фото. Используйте JPEG или PNG.'}, status_code=400)
+        saved.append(name)
 
     eid = insert_entry(u.id, {
         "ts": data.get("ts") or _now_iso(),
@@ -143,6 +198,7 @@ async def _save_entry(request, u):
 
 async def report(request):
     u = user_from_request(request)
+    _rate_limit(u.id, 'report', 10)
     try:
         return await _build_and_send_report(request, u)
     except Exception:
@@ -152,6 +208,8 @@ async def report(request):
 
 async def _build_and_send_report(request, u):
     days = int((await request.json()).get("period_days", 7))
+    if days not in (1, 3, 7, 14):
+        return JSONResponse({'detail': 'Недопустимый период отчёта.'}, status_code=400)
     urow = upsert_user(u.id, u.first_name)
 
     since, _until, now, start = window(days)
@@ -169,6 +227,7 @@ async def _build_and_send_report(request, u):
 
 async def client_error(request):
     u = user_from_request(request)
+    _rate_limit(u.id, 'diagnostic', 30)
     data = await request.json()
     category = data.get('category') if isinstance(data, dict) else None
     if category not in {'client_entry_network', 'client_report_network', 'client_history_network'}:
@@ -198,6 +257,22 @@ async def on_auth_error(request, exc):
     return JSONResponse({"detail": str(exc)}, status_code=401)
 
 
+async def on_http_error(request, exc):
+    return JSONResponse({'detail': exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
+async def private_media(request):
+    u = user_from_request(request)
+    filename = request.path_params['filename']
+    if not re.fullmatch(r'[0-9a-f]{32}\.[a-z0-9]{1,4}', filename) or not owns_photo(u.id, filename):
+        raise HTTPException(404)
+    path = MEDIA_DIR / filename
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type='application/octet-stream', filename=filename,
+                        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
 routes = [
     Route("/", index),
     Route("/api/me", me),
@@ -207,8 +282,9 @@ routes = [
     Route("/api/client-error", client_error, methods=["POST"]),
     Route("/max/webhook", max_webhook, methods=["POST"]),
     Mount("/static", app=StaticFiles(directory=str(WEB_DIR)), name="static"),
-    Mount("/media", app=StaticFiles(directory=str(MEDIA_DIR)), name="media"),
+    Route('/media/{filename}', private_media),
 ]
 
 app = Starlette(routes=routes, lifespan=lifespan,
-                exception_handlers={AuthError: on_auth_error})
+                exception_handlers={AuthError: on_auth_error, HTTPException: on_http_error})
+app.add_middleware(RequestSizeLimit)

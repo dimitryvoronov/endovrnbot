@@ -110,6 +110,12 @@ def list_entries(tg_user_id: int, since_iso: str) -> list[sqlite3.Row]:
         ).fetchall()
 
 
+def owns_photo(tg_user_id: int, filename: str) -> bool:
+    with connect() as db:
+        rows = db.execute("SELECT photo_paths FROM entries WHERE tg_user_id=?", (tg_user_id,))
+        return any(filename in json.loads(row['photo_paths'] or '[]') for row in rows)
+
+
 def recent_entries(tg_user_id: int, limit: int = 10) -> list[sqlite3.Row]:
     with connect() as db:
         return db.execute(

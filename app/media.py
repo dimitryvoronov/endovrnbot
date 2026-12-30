@@ -1,7 +1,6 @@
 """Store uploaded meal photos, shrunk + recompressed to JPEG to save disk."""
 import uuid
 from io import BytesIO
-from pathlib import Path
 
 from .config import MEDIA_DIR, PHOTO_MAX_SIDE, PHOTO_QUALITY
 
@@ -30,9 +29,8 @@ def save_upload(raw: bytes, orig_name: str = "") -> str | None:
         return None
     data = _shrink(raw)
     ext = ".jpg"
-    if data is None:                              # keep the original if we can't decode it
-        data = raw
-        ext = (Path(orig_name).suffix.lower() or ".bin")[:5]
+    if data is None:
+        return None
     name = f"{uuid.uuid4().hex}{ext}"
     (MEDIA_DIR / name).write_bytes(data)
     return name
